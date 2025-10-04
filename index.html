@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Lens Testnet Explorer (GRASS • 37111)</title>
+<meta name="description" content="Lightweight OKX-style explorer for Lens Chain Testnet (GRASS • 37111). Live blocks, txs, address, search." />
+<link rel="icon" href="data:,">
+<style>
+  :root{
+    --bg:#0b0f14; --panel:#121822; --muted:#7d8aa8; --text:#e8f0ff; --brand:#6cff9b; --red:#ff6b6b; --card:#0f141d; --line:#1d2430;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,Segoe UI,Inter,Roboto,Arial}
+  a{color:var(--brand);text-decoration:none}
+  header{position:sticky;top:0;z-index:5;background:rgba(11,15,20,.8);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .nav{max-width:1200px;margin:auto;display:flex;gap:12px;align-items:center;padding:12px 16px}
+  .brand{font-weight:700;letter-spacing:.2px}
+  .chip{font-size:12px;color:var(--muted);border:1px solid var(--line);padding:2px 6px;border-radius:999px}
+  .search{flex:1;display:flex;gap:8px}
+  .search input{flex:1;background:#0c1118;border:1px solid var(--line);color:var(--text);padding:10px 12px;border-radius:10px;outline:none}
+  .search button{background:var(--brand);color:#052;border:0;padding:10px 14px;border-radius:10px;font-weight:700;cursor:pointer}
+  main{max-width:1200px;margin:20px auto;padding:0 16px}
+  .grid{display:grid;gap:14px}
+  @media(min-width:900px){.grid{grid-template-columns:1.25fr .75fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  .card h3{margin:0;padding:12px 14px;border-bottom:1px solid var(--line);font-size:15px}
+  .card .body{padding:12px}
+  table{width:100%;border-collapse:collapse}
+  th,td{padding:10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+  th{color:#b7c4e1;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  tr:hover td{background:#0e1520}
+  .mono{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace}
+  .pill{padding:4px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);font-size:12px}
+  .muted{color:var(--muted)}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .stat{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;min-width:160px;background:var(--panel)}
+  .stat .big{font-size:20px;font-weight:700}
+  .warn{color:var(--red)}
+  .footer{color:var(--muted);text-align:center;margin:24px 0}
+  .copy{cursor:pointer;font-size:12px;color:var(--muted)}
+  .badge-live{display:inline-flex;align-items:center;gap:6px}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--brand);box-shadow:0 0 8px var(--brand)}
+  .flex{display:flex;gap:12px;flex-wrap:wrap}
+  .kbd{font:12px ui-monospace,monospace;padding:2px 6px;border:1px solid var(--line);border-radius:6px;color:#cfe}
+  .hr{height:1px;background:var(--line);margin:10px 0}
+  .linkish{color:var(--text);text-decoration:underline dotted}
+</style>
+</head>
+<body>
+<header>
+  <div class="nav">
+    <div class="brand">Lens Testnet Explorer</div>
+    <span class="chip">GRASS · ChainID 37111</span>
+    <span class="chip badge-live"><span class="dot"></span> Live</span>
+    <div class="search">
+      <input id="q" placeholder="Search by block number, tx hash, or address… (e.g. 4123456 or 0xabc…)" />
+      <button id="go">Search</button>
+    </div>
+    <a class="chip" href="#/">Home</a>
+  </div>
+</header>
+
+<main id="app">
+  <!-- Content injected by JS -->
+</main>
+
+<div class="footer">
+  Source: Lens Chain Testnet RPC · <a href="https://lens.xyz/docs/chain/resources/network-information" target="_blank" rel="noopener">Docs</a>
+</div>
+
+<script>
+/** ====== CONFIG ====== **/
+const RPC_HTTP = "https://rpc.testnet.lens.xyz";
+const RPC_WS   = "wss://rpc.testnet.lens.xyz/ws"; // live updates
+const CHAIN_ID = 37111;
+
+/** ====== LIGHT JSON-RPC CLIENT (fetch) ====== **/
+let rpcId = 1;
+async function rpc(method, params = []) {
+  const res = await fetch(RPC_HTTP, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: rpcId++, method, params })
+  });
+  if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
+  const data = await res.json();
+  if (data.error) throw new Error(data.error.message || "RPC Error");
+  return data.result;
+}
+
+/** ====== HELPERS ====== **/
+const $ = sel => document.querySelector(sel);
+function fmtHexShort(h){ if(!h) return ""; return h.length>14 ? h.slice(0,10)+"…"+h.slice(-6) : h; }
+function toDec(hex){ return Number(BigInt(hex)); }
+function toDate(sec){ return new Date(sec*1000).toLocaleString(); }
+function weiToEth(weiHex){ const v = BigInt(weiHex); const s = v.toString(); const pad = s.padStart(19,'0'); return (pad.slice(0,-18) + "." + pad.slice(-18)).replace(/^0+(?=\d)/,''); }
+function copy(txt){ navigator.clipboard.writeText(txt).then(()=>alert("Copied!")); }
+
+function linkBlock(n){ return `<a href="#/block/${n}">#${n}</a>`; }
+function linkTx(h){ return `<a class="mono" href="#/tx/${h}">${fmtHexShort(h)}</a>`; }
+function linkAddr(a){ return `<a class="mono" href="#/address/${a}">${fmtHexShort(a)}</a>`; }
+
+/** ====== ROUTER ====== **/
+window.addEventListener("hashchange", render);
+window.addEventListener("load", () => { bindSearch(); bootWS(); render(); });
+
+function bindSearch(){
+  const input = $("#q"), go=$("#go");
+  function act(){
+    const q = (input.value||"").trim();
+    if(!q) return;
+    if(/^\d+$/.test(q)) location.hash = `#/block/${q}`;
+    else if(/^0x[0-9a-fA-F]{64}$/.test(q)) location.hash = `#/tx/${q}`;
+    else if(/^0x[0-9a-fA-F]{40}$/.test(q)) location.hash = `#/address/${q}`;
+    else alert("Not a block number / tx hash / address");
+  }
+  go.onclick = act;
+  input.addEventListener("keydown", e=>{ if(e.key==="Enter") act(); });
+}
+
+/** ====== WEBSOCKET LIVE (fallback to poll) ====== **/
+let ws, latestBlock = 0, pollTimer=null;
+async function bootWS(){
+  try{
+    ws = new WebSocket(RPC_WS);
+    ws.onopen = ()=> {
+      // eth_subscribe newHeads for live blocks
+      ws.send(JSON.stringify({jsonrpc:"2.0", id: 999, method:"eth_subscribe", params:["newHeads"]}));
+    };
+    ws.onmessage = ev => {
+      const msg = JSON.parse(ev.data);
+      if(msg.method === "eth_subscription" && msg.params && msg.params.result){
+        const bn = parseInt(msg.params.result.number,16);
+        latestBlock = Math.max(latestBlock, bn);
+        if(location.hash === "" || location.hash === "#/" || location.hash === "#")
+          renderHome(true); // soft refresh on new block
+      }
+    };
+    ws.onerror = ()=>{ fallbackPoll(); };
+    ws.onclose = ()=>{ fallbackPoll(); };
+    // Also prime latestBlock
+    const tip = await rpc("eth_blockNumber");
+    latestBlock = parseInt(tip,16);
+  }catch(e){
+    console.warn("WS failed, fallback to polling", e);
+    fallbackPoll();
+  }
+}
+function fallbackPoll(){
+  if(pollTimer) return;
+  pollTimer = setInterval(async ()=>{
+    try{
+      const tip = await rpc("eth_blockNumber");
+      const bn = parseInt(tip,16);
+      if(bn !== latestBlock){
+        latestBlock = bn;
+        if(location.hash === "" || location.hash === "#/" || location.hash === "#")
+          renderHome(true);
+      }
+    }catch(e){ /* ignore */ }
+  }, 6000);
+}
+
+/** ====== RENDERERS ====== **/
+async function render(){
+  const h = (location.hash||"#/").replace(/^#/, "");
+  const parts = h.split("/").filter(Boolean);
+  if(parts.length===0) return renderHome();
+  const page = parts[0];
+  if(page==="block" && parts[1]) return renderBlock(parts[1]);
+  if(page==="tx" && parts[1]) return renderTx(parts[1]);
+  if(page==="address" && parts[1]) return renderAddress(parts[1]);
+  return renderHome();
+}
+
+async function renderHome(soft=false){
+  const app = $("#app");
+  if(!soft){ app.innerHTML = `<div class="grid">
+    <section class="card"><h3>Latest Blocks</h3><div class="body" id="blocks"></div></section>
+    <section class="card"><h3>Latest Transactions</h3><div class="body" id="txs"></div></section>
+  </div>
+  <div class="flex" id="netstats" style="margin-top:14px;"></div>`; }
+
+  // Tip & recent blocks
+  const tipHex = await rpc("eth_blockNumber");
+  const tip = parseInt(tipHex,16);
+  latestBlock = Math.max(latestBlock, tip);
+
+  // Fetch last 12 blocks (no tx objects for speed)
+  const N = 12;
+  const blockPromises = [];
+  for(let b=tip; b>tip-N; b--){
+    blockPromises.push(rpc("eth_getBlockByNumber", ["0x"+b.toString(16), false]));
+  }
+  const blocks = await Promise.all(blockPromises);
+  $("#blocks").innerHTML = `
+    <table>
+      <thead><tr><th>Block</th><th>Time</th><th>Txs</th><th>Miner</th><th>Hash</th></tr></thead>
+      <tbody>
+        ${blocks.map(bl => `
+          <tr>
+            <td>${linkBlock(parseInt(bl.number,16))}</td>
+            <td class="muted">${toDate(parseInt(bl.timestamp,16))}</td>
+            <td>${bl.transactions.length}</td>
+            <td class="mono">${fmtHexShort(bl.miner||bl.proposer||"0x")}</td>
+            <td class="mono">${fmtHexShort(bl.hash)}</td>
+          </tr>
+        `).join("")}
+      </tbody>
+    </table>`;
+
+  // Latest txs: take last ~4 blocks with tx objects (true)
+  const TxBlocks = 4;
+  const txBlocks = await Promise.all(
+    Array.from({length:TxBlocks}, (_,i)=> rpc("eth_getBlockByNumber", ["0x"+(tip-i).toString(16), true]))
+  );
+  const txs = txBlocks.flatMap(b => (b.transactions||[]).map(t => ({...t, _block:b}))).slice(0, 20);
+  $("#txs").innerHTML = `
+    <table>
+      <thead><tr><th>Tx</th><th>Block</th><th>From → To</th><th>Value</th><th>Fee (est.)</th></tr></thead>
+      <tbody>
+        ${txs.map(t => {
+          const val = weiToEth(t.value||"0x0");
+          const fee = t.gas && t.gasPrice ? (Number(BigInt(t.gas)*BigInt(t.gasPrice))/1e18).toFixed(9) : "—";
+          return `<tr>
+            <td>${linkTx(t.hash)}</td>
+            <td>${linkBlock(parseInt(t.blockNumber||t._block.number,16))}</td>
+            <td class="mono">${fmtHexShort(t.from)} → ${t.to?fmtHexShort(t.to):"<span class='muted'>(contract)</span>"}</td>
+            <td>${val} GRASS</td>
+            <td class="muted">${fee==='NaN'?'—':fee}</td>
+          </tr>`;
+        }).join("")}
+      </tbody>
+    </table>`;
+
+  // Simple stats
+  const chainId = await rpc("eth_chainId").then(x=>parseInt(x,16)).catch(()=>CHAIN_ID);
+  const gasPrice = await rpc("eth_gasPrice").catch(()=>null);
+  $("#netstats").innerHTML = `
+    <div class="stat"><div class="muted">Chain ID</div><div class="big">${chainId}</div></div>
+    <div class="stat"><div class="muted">Tip Block</div><div class="big">#${tip}</div></div>
+    <div class="stat"><div class="muted">Avg Txs (last ${TxBlocks})</div><div class="big">${
+      Math.round(txBlocks.reduce((a,b)=>a+(b.transactions?.length||0),0)/TxBlocks)
+    }</div></div>
+    <div class="stat"><div class="muted">Gas Price</div><div class="big">${gasPrice? (Number(BigInt(gasPrice))/1e9).toFixed(2)+" Gwei" : "—"}</div></div>
+  `;
+}
+
+async function renderBlock(id){
+  const app = $("#app");
+  app.innerHTML = `<div class="card">
+    <h3>Block ${id}</h3>
+    <div class="body" id="blk">Loading…</div>
+  </div>`;
+
+  const hex = String(id).startsWith("0x") ? id : "0x"+Number(id).toString(16);
+  const b = await rpc("eth_getBlockByNumber", [hex, true]);
+  if(!b){ $("#blk").innerHTML = `<span class="warn">Block not found.</span>`; return; }
+
+  $("#blk").innerHTML = `
+    <div class="flex">
+      <div class="stat"><div class="muted">Hash</div><div class="mono">${b.hash} <span class="copy" onclick='copy("${b.hash}")'>Copy</span></div></div>
+      <div class="stat"><div class="muted">Parent</div><div class="mono"><a class="linkish" href="#/block/${parseInt(b.number,16)-1}">${fmtHexShort(b.parentHash)}</a></div></div>
+      <div class="stat"><div class="muted">Timestamp</div><div class="big">${toDate(parseInt(b.timestamp,16))}</div></div>
+      <div class="stat"><div class="muted">Txs</div><div class="big">${b.transactions.length}</div></div>
+      <div class="stat"><div class="muted">Miner</div><div class="mono">${fmtHexShort(b.miner||b.proposer||"0x")}</div></div>
+    </div>
+    <div class="hr"></div>
+    <h4>Transactions</h4>
+    <table>
+      <thead><tr><th>Tx</th><th>From → To</th><th>Value</th><th>Gas</th></tr></thead>
+      <tbody>
+        ${b.transactions.map(t => `
+          <tr>
+            <td>${linkTx(t.hash)}</td>
+            <td class="mono">${fmtHexShort(t.from)} → ${t.to?fmtHexShort(t.to):"<span class='muted'>(contract)</span>"}</td>
+            <td>${weiToEth(t.value)} GRASS</td>
+            <td class="muted">${parseInt(t.gas,16)}</td>
+          </tr>
+        `).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+async function renderTx(hash){
+  const app = $("#app");
+  app.innerHTML = `<div class="card">
+    <h3>Transaction</h3>
+    <div class="body" id="tx">Loading…</div>
+  </div>`;
+
+  let tx, rcp;
+  try{
+    tx = await rpc("eth_getTransactionByHash", [hash]);
+    rcp = await rpc("eth_getTransactionReceipt", [hash]);
+  }catch(e){ /* ignore */ }
+
+  if(!tx){ $("#tx").innerHTML = `<span class="warn">Transaction not found.</span>`; return; }
+
+  const val = weiToEth(tx.value||"0x0");
+  const gasUsed = rcp?.gasUsed ? Number(BigInt(rcp.gasUsed)) : (tx.gas ? parseInt(tx.gas,16) : 0);
+  const gasPrice = tx.gasPrice ? Number(BigInt(tx.gasPrice))/1e9 : null;
+  const fee = (gasUsed && gasPrice) ? (gasUsed*gasPrice/1e9).toFixed(9) : "—";
+
+  $("#tx").innerHTML = `
+    <div class="flex">
+      <div class="stat"><div class="muted">Hash</div><div class="mono">${tx.hash} <span class="copy" onclick='copy("${tx.hash}")'>Copy</span></div></div>
+      <div class="stat"><div class="muted">Status</div><div class="big">${rcp?.status==="0x1"?"Success":"<span class='warn'>Failed</span>"}</div></div>
+      <div class="stat"><div class="muted">Block</div><div class="big">${tx.blockNumber?linkBlock(parseInt(tx.blockNumber,16)):"Pending"}</div></div>
+      <div class="stat"><div class="muted">Value</div><div class="big">${val} GRASS</div></div>
+      <div class="stat"><div class="muted">Fee</div><div class="big">${fee}</div></div>
+    </div>
+    <div class="hr"></div>
+    <table>
+      <tbody>
+        <tr><th>From</th><td class="mono">${linkAddr(tx.from)}</td></tr>
+        <tr><th>To</th><td class="mono">${tx.to?linkAddr(tx.to):"<span class='muted'>(contract creation)</span>"}</td></tr>
+        <tr><th>Gas Limit</th><td>${tx.gas?parseInt(tx.gas,16):"—"}</td></tr>
+        <tr><th>Gas Price</th><td>${gasPrice?gasPrice.toFixed(2)+" Gwei":"—"}</td></tr>
+        <tr><th>Nonce</th><td>${tx.nonce?parseInt(tx.nonce,16):"—"}</td></tr>
+        <tr><th>Input</th><td><details><summary class="linkish">Show data</summary><pre class="mono" style="white-space:pre-wrap">${tx.input||"0x"}</pre></details></td></tr>
+        ${rcp?`<tr><th>Logs</th><td><details><summary class="linkish">${rcp.logs.length} logs</summary><pre class="mono" style="white-space:pre-wrap">${JSON.stringify(rcp.logs,null,2)}</pre></details></td></tr>`:""}
+      </tbody>
+    </table>
+  `;
+}
+
+async function renderAddress(addr){
+  const app = $("#app");
+  app.innerHTML = `<div class="card">
+    <h3>Address</h3>
+    <div class="body" id="ad">Loading…</div>
+  </div>`;
+
+  try{
+    const [balHex, tipHex] = await Promise.all([
+      rpc("eth_getBalance", [addr, "latest"]),
+      rpc("eth_blockNumber", [])
+    ]);
+    const tip = parseInt(tipHex,16);
+    const balance = weiToEth(balHex) + " GRASS";
+
+    // Pull last ~N blocks and collect any txs involving this address (quick client-side view)
+    const N = 40; // adjust if you want more history (heavier)
+    const blks = await Promise.all(
+      Array.from({length:N}, (_,i)=> rpc("eth_getBlockByNumber", ["0x"+(tip-i).toString(16), true]))
+    );
+    const rows = [];
+    blks.forEach(b=>{
+      (b.transactions||[]).forEach(t=>{
+        if(!t) return;
+        if((t.from && t.from.toLowerCase()===addr.toLowerCase()) || (t.to && t.to.toLowerCase()===addr.toLowerCase())){
+          rows.push({ t, b });
+        }
+      });
+    });
+
+    $("#ad").innerHTML = `
+      <div class="flex">
+        <div class="stat"><div class="muted">Address</div><div class="mono">${addr} <span class="copy" onclick='copy("${addr}")'>Copy</span></div></div>
+        <div class="stat"><div class="muted">Balance</div><div class="big">${balance}</div></div>
+        <div class="stat"><div class="muted">Quick History</div><div class="big">${rows.length} tx (last ${N} blocks)</div></div>
+      </div>
+      <div class="hr"></div>
+      <h4>Transactions (last ${N} blocks)</h4>
+      <table>
+        <thead><tr><th>Tx</th><th>Block</th><th>From → To</th><th>Value</th></tr></thead>
+        <tbody>
+          ${rows.map(({t,b}) => `
+            <tr>
+              <td>${linkTx(t.hash)}</td>
+              <td>${linkBlock(parseInt(b.number,16))}</td>
+              <td class="mono">${fmtHexShort(t.from)} → ${t.to?fmtHexShort(t.to):"<span class='muted'>(contract)</span>"}</td>
+              <td>${weiToEth(t.value)} GRASS</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+      <div class="muted" style="margin-top:8px">Note: For full historical indexing like OKX/Etherscan, bir backend indexer önerilir.</div>
+    `;
+  }catch(e){
+    $("#ad").innerHTML = `<span class="warn">Address view error: ${e.message}</span>`;
+  }
+}
+</script>
+</body>
+</html>
